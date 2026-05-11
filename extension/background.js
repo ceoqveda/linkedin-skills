@@ -69,8 +69,30 @@ async function handleCommand(msg) {
       });
     case "evaluate":
       return await cmdEvaluateViaDebugger(params);
+    case "click_at_point":
+      return await cmdClickAtPoint(params);
     default:
       return await cmdRunInMainWorld(method, params);
+  }
+}
+
+/**
+ * Attach the Chrome debugger to a tab, retrying if another debugger
+ * (e.g. VS Code auto-attach) is temporarily holding the slot.
+ */
+async function safeAttach(target, retries = 4, delayMs = 1800) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      await chrome.debugger.attach(target, "1.3");
+      return; // success
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (msg.includes("Another debugger is already attached") && i < retries) {
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw err; // unrecoverable or out of retries
+    }
   }
 }
 
@@ -78,7 +100,7 @@ async function cmdNavigate({ url }) {
   const tab = await getOrOpenLinkedInTab();
   const target = { tabId: tab.id };
 
-  await chrome.debugger.attach(target, "1.3");
+  await safeAttach(target);
   await chrome.debugger.sendCommand(target, "Page.enable");
 
   const dialogHandler = (source, method) => {
@@ -141,7 +163,7 @@ async function waitForTabComplete(tabId, expectedUrlPrefix, timeout) {
 async function cmdEvaluateViaDebugger({ expression }) {
   const tab = await getOrOpenLinkedInTab();
   const target = { tabId: tab.id };
-  await chrome.debugger.attach(target, "1.3");
+  await safeAttach(target);
   try {
     const resp = await chrome.debugger.sendCommand(target, "Runtime.evaluate", {
       expression,
@@ -161,10 +183,31 @@ async function cmdEvaluateViaDebugger({ expression }) {
   }
 }
 
+async function cmdClickAtPoint({ x, y }) {
+  const tab = await getOrOpenLinkedInTab();
+  const target = { tabId: tab.id };
+  await safeAttach(target);
+  try {
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", {
+        type,
+        x: Math.round(x),
+        y: Math.round(y),
+        button: "left",
+        clickCount: 1,
+        modifiers: 0,
+      });
+    }
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+  return null;
+}
+
 async function cmdSetFileInput({ selector, files }) {
   const tab = await getOrOpenLinkedInTab();
   const target = { tabId: tab.id };
-  await chrome.debugger.attach(target, "1.3");
+  await safeAttach(target);
   try {
     const { root } = await chrome.debugger.sendCommand(
       target,
