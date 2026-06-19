@@ -7,7 +7,7 @@ import time
 
 from .bridge import BridgePage
 from .human import sleep_random
-from .selectors import LOGGED_IN_NAV, NOT_LOGGED_IN
+from .selectors import NOT_LOGGED_IN
 from .urls import HOME_URL, LOGOUT_URL
 
 logger = logging.getLogger(__name__)
@@ -19,8 +19,13 @@ def check_login_status(page: BridgePage) -> bool:
     Returns:
         True if logged in, False otherwise.
     """
+    cookies = page.get_cookies("linkedin.com")
+    has_session_cookie = any(cookie.get("name") == "li_at" for cookie in cookies)
+    if not has_session_cookie:
+        return False
+
     current_url = page.evaluate("location.href") or ""
-    if "linkedin.com" not in current_url:
+    if "linkedin.com" not in current_url or "/login" in current_url:
         page.navigate(HOME_URL)
         page.wait_for_load()
 
@@ -28,13 +33,43 @@ def check_login_status(page: BridgePage) -> bool:
 
     deadline = time.monotonic() + 10.0
     while time.monotonic() < deadline:
-        if page.has_element(LOGGED_IN_NAV):
-            return True
         if page.has_element(NOT_LOGGED_IN):
+            return False
+        state = page.evaluate(_LOGIN_STATE_JS)
+        if state == "logged_in":
+            return True
+        if state == "logged_out":
             return False
         time.sleep(0.3)
 
-    return page.has_element(LOGGED_IN_NAV)
+    return page.evaluate(_LOGIN_STATE_JS) == "logged_in"
+
+
+_LOGIN_STATE_JS = r"""
+(() => {
+  const bodyText = (document.body?.innerText || '').toLowerCase();
+  const signInSignals = [
+    'sign in',
+    'join linkedin',
+    'email or phone',
+    'forgot password',
+  ];
+  if (location.href.includes('/login') || signInSignals.some(s => bodyText.includes(s))) {
+    return 'logged_out';
+  }
+  const navText = (document.querySelector('nav')?.innerText || '').toLowerCase();
+  const authedLinks = Array.from(document.querySelectorAll('a')).filter(a => {
+    const href = a.getAttribute('href') || '';
+    return href.includes('/feed/') || href.includes('/mynetwork/') ||
+      href.includes('/messaging/') || href.includes('/notifications/');
+  }).length;
+  if (authedLinks >= 2 && navText.includes('me')) return 'logged_in';
+  if (bodyText.includes('start a post') || bodyText.includes('share a post')) {
+    return 'logged_in';
+  }
+  return 'unknown';
+})()
+"""
 
 
 def get_current_username(page: BridgePage) -> str:
@@ -52,8 +87,8 @@ def get_current_username(page: BridgePage) -> str:
             (() => {
                 // Try to extract profile slug from the "Me" nav link
                 const meLink = document.querySelector(
-                    '.global-nav__me > a[href*="/in/"], ' +
-                    '.global-nav__primary-link[href*="/in/"]'
+                    'nav a[href*="/in/"], ' +
+                    'header a[href*="/in/"]'
                 );
                 if (meLink) {
                     const href = meLink.getAttribute('href') || '';

@@ -1,6 +1,6 @@
 """LinkedIn URL constants and builder functions."""
 
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 HOME_URL = "https://www.linkedin.com/feed/"
 MESSAGING_URL = "https://www.linkedin.com/messaging/"
@@ -14,11 +14,52 @@ def make_profile_url(username: str) -> str:
     return f"https://www.linkedin.com/in/{username}/"
 
 
+def extract_profile_vanity_name(value: str) -> str | None:
+    """Extract a LinkedIn public profile vanity name from a slug or URL."""
+    value = value.strip()
+    if not value:
+        return None
+    if not value.startswith("http"):
+        return value.strip("/")
+
+    parsed = urlparse(value)
+    query_vanity = parse_qs(parsed.query).get("vanityName", [""])[0].strip()
+    if query_vanity:
+        return query_vanity
+
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if len(path_parts) >= 2 and path_parts[0] == "in":
+        return path_parts[1]
+    return None
+
+
+def make_invite_url(profile_url: str) -> str | None:
+    """Build LinkedIn's custom invite URL when a public profile vanity name is known."""
+    vanity_name = extract_profile_vanity_name(profile_url)
+    if not vanity_name:
+        return None
+    return (
+        "https://www.linkedin.com/preload/custom-invite/"
+        f"?vanityName={quote(vanity_name)}"
+    )
+
+
 def make_company_url(slug: str) -> str:
     """Build company page URL from slug or return as-is if already a URL."""
     if slug.startswith("http"):
         return slug
     return f"https://www.linkedin.com/company/{slug}/"
+
+
+def make_company_people_url(slug: str, keywords: str = "") -> str:
+    """Build a company people URL from a company slug or URL."""
+    base_url = make_company_url(slug).rstrip("/")
+    if not base_url.endswith("/people"):
+        base_url = f"{base_url}/people"
+    if keywords:
+        qs = urlencode({"keywords": keywords})
+        return f"{base_url}/?{qs}"
+    return f"{base_url}/"
 
 
 def make_search_url(

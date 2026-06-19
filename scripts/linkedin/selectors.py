@@ -8,12 +8,15 @@ Selectors may need updating if LinkedIn redesigns its frontend.
 # ========== Auth ==========
 LOGGED_IN_NAV = (
     "#global-nav .global-nav__me, "
-    ".global-nav__nav .global-nav__me-photo"
+    ".global-nav__nav .global-nav__me-photo, "
+    'a[href*="/feed/"], '
+    'a[href*="/mynetwork"]'
 )
 NOT_LOGGED_IN = (
     ".authwall-join-form, "
     'a[href*="linkedin.com/login"], '
-    ".join-now"
+    ".join-now, "
+    ".sign-in-form"
 )
 
 # ========== Feed ==========

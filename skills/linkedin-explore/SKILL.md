@@ -33,6 +33,7 @@ You are the "LinkedIn Explorer". Help users browse, search, and read content on 
 | `get-post-detail` | Get post content and comments |
 | `user-profile` | Get a user's profile |
 | `company-profile` | Get a company page |
+| `company-people` | Get people listed on a company people page |
 
 ---
 
@@ -43,6 +44,7 @@ You are the "LinkedIn Explorer". Help users browse, search, and read content on 
 3. "Tell me about this post / show me comments" → `get-post-detail`
 4. "Show me [name]'s profile" → `user-profile`
 5. "Tell me about [company]" → `company-profile`
+6. "Who works at [company]" → `company-people`
 
 ## Workflow
 
@@ -62,6 +64,9 @@ python scripts/cli.py search --query "AI agents" --type content
 
 # Search people
 python scripts/cli.py search --query "machine learning engineer London" --type people
+
+# Search people with a company keyword
+python scripts/cli.py search --query "realtor" --type people --company "Sereno"
 
 # Search companies
 python scripts/cli.py search --query "fintech startup" --type companies
@@ -96,6 +101,20 @@ python scripts/cli.py company-profile --company-slug "https://www.linkedin.com/c
 ```
 
 Returns company name, tagline, follower count, about, and website.
+
+### Get People at a Company
+
+```bash
+python scripts/cli.py company-people --company-slug "microsoft" --limit 20
+
+# Optional company people keyword filter
+python scripts/cli.py company-people \
+  --company-slug "https://www.linkedin.com/company/microsoft/" \
+  --keywords "sales" \
+  --limit 10
+```
+
+Returns names, headlines, locations, and profile URLs from the company people page.
 
 ## Failure Handling
 

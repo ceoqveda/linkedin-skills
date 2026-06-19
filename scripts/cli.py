@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -25,6 +26,8 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("linkedin-cli")
+CONFIG_DIR = Path.home() / ".linkedin-skills"
+CONFIG_PATH = CONFIG_DIR / "config.json"
 
 
 def _output(data: dict, exit_code: int = 0) -> None:
@@ -37,7 +40,31 @@ class _DummyBrowser:
         pass
 
 
-def _ensure_bridge_ready(bridge_url: str) -> None:
+def _read_config() -> dict:
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def _write_config(data: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def _get_chrome_profile(args: argparse.Namespace | None = None) -> str:
+    arg_profile = getattr(args, "chrome_profile", "") if args else ""
+    return (
+        arg_profile
+        or os.environ.get("LINKEDIN_CHROME_PROFILE", "")
+        or _read_config().get("chrome_profile", "")
+    )
+
+
+def _ensure_bridge_ready(bridge_url: str, chrome_profile: str = "") -> None:
     """Ensure bridge server is running and extension is connected."""
     import subprocess
     import time
@@ -70,7 +97,7 @@ def _ensure_bridge_ready(bridge_url: str) -> None:
         return
 
     logger.info("Browser extension not connected, opening Chrome...")
-    _open_chrome()
+    _open_chrome(chrome_profile)
 
     for _ in range(20):
         time.sleep(1)
@@ -84,11 +111,16 @@ def _ensure_bridge_ready(bridge_url: str) -> None:
     )
 
 
-def _open_chrome() -> None:
+def _open_chrome(chrome_profile: str = "") -> None:
     """Try to launch Chrome browser."""
     import subprocess
 
-    for cmd in [["open", "-a", "Google Chrome"], ["google-chrome"], ["chromium-browser"]]:
+    profile_args = ["--profile-directory", chrome_profile] if chrome_profile else []
+    for cmd in [
+        ["open", "-a", "Google Chrome", "--args", *profile_args],
+        ["google-chrome", *profile_args],
+        ["chromium-browser", *profile_args],
+    ]:
         try:
             subprocess.Popen(cmd)
             return
@@ -101,7 +133,7 @@ def _connect(args: argparse.Namespace):
     from linkedin.bridge import BridgePage
 
     bridge_url = getattr(args, "bridge_url", "ws://localhost:9336")
-    _ensure_bridge_ready(bridge_url)
+    _ensure_bridge_ready(bridge_url, _get_chrome_profile(args))
     return _DummyBrowser(), BridgePage(bridge_url)
 
 
@@ -114,13 +146,21 @@ def cmd_check_login(args: argparse.Namespace) -> None:
     browser, page = _connect(args)
     try:
         logged_in = check_login_status(page)
+        chrome_profile = _get_chrome_profile(args)
         if logged_in:
             username = get_current_username(page)
-            _output({"logged_in": True, "username": username})
+            _output(
+                {
+                    "logged_in": True,
+                    "username": username,
+                    "chrome_profile": chrome_profile,
+                }
+            )
         else:
             _output(
                 {
                     "logged_in": False,
+                    "chrome_profile": chrome_profile,
                     "hint": "Not logged in. Please log in to LinkedIn in your browser.",
                 },
                 exit_code=1,
@@ -139,6 +179,30 @@ def cmd_delete_cookies(args: argparse.Namespace) -> None:
         _output({"success": True, "message": msg})
     finally:
         browser.close()
+
+
+def cmd_set_chrome_profile(args: argparse.Namespace) -> None:
+    config = _read_config()
+    config["chrome_profile"] = args.profile
+    _write_config(config)
+    _output(
+        {
+            "success": True,
+            "chrome_profile": args.profile,
+            "configPath": str(CONFIG_PATH),
+        }
+    )
+
+
+def cmd_show_config(args: argparse.Namespace) -> None:
+    config = _read_config()
+    _output(
+        {
+            "chrome_profile": _get_chrome_profile(args),
+            "configPath": str(CONFIG_PATH),
+            "config": config,
+        }
+    )
 
 
 def cmd_home_feed(args: argparse.Namespace) -> None:
@@ -197,6 +261,22 @@ def cmd_company_profile(args: argparse.Namespace) -> None:
     browser, page = _connect(args)
     try:
         result = get_company_profile(page, args.company_slug)
+        _output(result)
+    finally:
+        browser.close()
+
+
+def cmd_company_people(args: argparse.Namespace) -> None:
+    from linkedin.profile import get_company_people
+
+    browser, page = _connect(args)
+    try:
+        result = get_company_people(
+            page,
+            args.company_slug,
+            keywords=getattr(args, "keywords", "") or "",
+            limit=getattr(args, "limit", 20) or 20,
+        )
         _output(result)
     finally:
         browser.close()
@@ -300,11 +380,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--bridge-url", default="ws://localhost:9336", dest="bridge_url"
     )
+    parser.add_argument(
+        "--chrome-profile",
+        default="",
+        dest="chrome_profile",
+        help=(
+            "Chrome profile directory to open, e.g. 'Default' or 'Profile 5'. "
+            "Falls back to LINKEDIN_CHROME_PROFILE or remembered config."
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # Auth
     sub.add_parser("check-login", help="Check LinkedIn login status")
     sub.add_parser("delete-cookies", help="Log out of LinkedIn")
+    p = sub.add_parser("set-chrome-profile", help="Remember Chrome profile directory")
+    p.add_argument("--profile", required=True, help="Chrome profile directory")
+    sub.add_parser("show-config", help="Show remembered local LinkedIn skill config")
 
     # Feed
     sub.add_parser("home-feed", help="Get home feed posts")
@@ -348,6 +440,16 @@ def build_parser() -> argparse.ArgumentParser:
         dest="company_slug",
         help="Company URL slug (e.g. 'microsoft') or full company URL",
     )
+
+    p = sub.add_parser("company-people", help="Get people from a company people page")
+    p.add_argument(
+        "--company-slug",
+        required=True,
+        dest="company_slug",
+        help="Company URL slug or full company URL",
+    )
+    p.add_argument("--keywords", default="", help="Optional people-page keyword filter")
+    p.add_argument("--limit", type=int, default=20, help="Max people to return")
 
     # Publish
     p = sub.add_parser("submit-post", help="Submit a text post to the feed")
@@ -406,11 +508,14 @@ def main() -> None:
     dispatch = {
         "check-login": cmd_check_login,
         "delete-cookies": cmd_delete_cookies,
+        "set-chrome-profile": cmd_set_chrome_profile,
+        "show-config": cmd_show_config,
         "home-feed": cmd_home_feed,
         "search": cmd_search,
         "get-post-detail": cmd_get_post_detail,
         "user-profile": cmd_user_profile,
         "company-profile": cmd_company_profile,
+        "company-people": cmd_company_people,
         "submit-post": cmd_submit_post,
         "submit-image": cmd_submit_image,
         "like-post": cmd_like_post,

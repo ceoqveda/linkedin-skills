@@ -45,7 +45,7 @@ You are the "LinkedIn Interaction Assistant". Help users engage with content and
 ## Constraints
 
 - **All operations require user confirmation** before execution.
-- Connection notes are capped at 300 characters (LinkedIn limit).
+- Connection notes are capped at 200 characters for the current LinkedIn invite UI.
 - Must be connected to send messages (LinkedIn will show an error otherwise).
 
 ## Workflow
@@ -70,12 +70,15 @@ python scripts/cli.py comment-post \
 # Without a note
 python scripts/cli.py send-connection --url "https://www.linkedin.com/in/username/"
 
-# With a personalised note (max 300 chars)
+# With a personalised note (max 200 chars)
 echo "Hi Jane, I saw your talk at PyCon and would love to connect!" > /tmp/note.txt
 python scripts/cli.py send-connection \
   --url "https://www.linkedin.com/in/username/" \
   --note-file /tmp/note.txt
 ```
+
+The connection command only reports success after LinkedIn shows the profile action
+as pending. A completed browser click alone is not treated as success.
 
 ### Send a Direct Message
 
@@ -86,8 +89,15 @@ python scripts/cli.py send-message \
   --content-file /tmp/msg.txt
 ```
 
+The message command opens the profile's LinkedIn compose URL when available and
+only reports success after the message editor clears after clicking Send.
+
 ## Failure Handling
 
 - **Like button not found**: Post page may take time to load. CLI waits up to 15 seconds.
 - **Cannot message**: User may not be a 1st-degree connection. Report this to the user.
+- **Message composer not found / send disabled**: Treat this as a failed message,
+  usually because the profile is not messageable or LinkedIn did not open compose.
 - **Connection limit**: LinkedIn has weekly connection request limits. Report limits to the user.
+- **Email verification required**: LinkedIn may require the target member's email
+  before sending an invite. Report this as a failed invite; do not guess an email.

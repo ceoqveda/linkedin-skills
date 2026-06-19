@@ -53,12 +53,14 @@ This skill requires a Chrome browser extension that operates within the user's l
 - **Implicit credential**: The extension accesses your LinkedIn session via browser cookies. No API keys or environment variables are needed, but your active login session is used.
 - **Browser permissions**: The extension uses `cookies`, `debugger`, `scripting`, and `tabs` permissions scoped to `linkedin.com` domains only. See `extension/manifest.json` for the full permission list.
 - **User confirmation required**: All publish, comment, connect, and message operations require explicit user approval before execution.
-- **Network scope**: The extension (`background.js`) connects only to `ws://localhost:9335`. The Python bridge server (`bridge_server.py`) binds to `127.0.0.1:9335`. Image downloads (`image_downloader.py`) fetch user-specified URLs via stdlib `urllib.request` and cache to `~/.linkedin-skills/images`. No other outbound network calls are made.
+- **Network scope**: The extension (`background.js`) connects only to `ws://localhost:9336`. The Python bridge server (`bridge_server.py`) binds to `127.0.0.1:9336`. Image downloads (`image_downloader.py`) fetch user-specified URLs via stdlib `urllib.request` and cache to `~/.linkedin-skills/images`. No other outbound network calls are made.
 - **Data flow**: CLI reads LinkedIn page content via the extension, outputs JSON to stdout. No data is sent to third-party analytics, telemetry, or remote servers.
 
 ## Global Constraints
 
 - Verify login status before any operation (via `check-login`).
+- If multiple Chrome profiles exist, ask which Chrome profile directory to use
+  first, then remember it with `set-chrome-profile --profile "<profile>"`.
 - Publish, comment, connect, and message operations require user confirmation before execution.
 - File paths must be absolute.
 - CLI output is JSON, present it in structured format to the user.
@@ -72,6 +74,8 @@ This skill requires a Chrome browser extension that operates within the user's l
 |---------|----------|
 | `cli.py check-login` | Check login status |
 | `cli.py delete-cookies` | Log out (clear session) |
+| `cli.py set-chrome-profile` | Remember Chrome profile directory |
+| `cli.py show-config` | Show remembered local config |
 
 ### linkedin-publish — Content Publishing
 
@@ -89,6 +93,7 @@ This skill requires a Chrome browser extension that operates within the user's l
 | `cli.py get-post-detail` | Get post content and comments |
 | `cli.py user-profile` | Get user profile info |
 | `cli.py company-profile` | Get company page info |
+| `cli.py company-people` | Get people listed on a company people page |
 
 ### linkedin-interact — Social Interaction
 

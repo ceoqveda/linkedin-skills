@@ -14,49 +14,63 @@ from .urls import make_search_url
 
 logger = logging.getLogger(__name__)
 
+
+def _navigate_and_settle(page: BridgePage, url: str) -> None:
+    try:
+        page.navigate(url)
+    except Exception as e:
+        if "Page load timeout" not in str(e):
+            raise
+        logger.warning("Continuing after LinkedIn page-load timeout: %s", url)
+    page.wait_dom_stable()
+
 _EXTRACT_PEOPLE_JS = """
 (() => {
     const results = [];
-    // Find the search results <ul> containing /in/ links
-    const lists = Array.from(document.querySelectorAll('ul'));
-    const resultList = lists.find(ul => ul.querySelectorAll('a[href*="/in/"]').length >= 2);
-    if (!resultList) return JSON.stringify(results);
+    const seen = new Set();
+    const anchors = Array.from(document.querySelectorAll('a'))
+        .filter(a => (a.href || '').includes('/in/'));
 
-    const items = Array.from(resultList.children).filter(c => c.tagName === 'LI');
-    for (const li of items) {
-        // Primary profile link: the one with span[aria-hidden="true"] inside
-        const profileLinks = Array.from(li.querySelectorAll('a[href*="/in/"]'));
-        const primaryLink = profileLinks.find(a => a.querySelector('span[aria-hidden="true"]'));
-        if (!primaryLink) continue;
+    for (const link of anchors) {
+        const url = (link.href || '').split('?')[0];
+        if (seen.has(url)) continue;
 
-        const nameEl = primaryLink.querySelector('span[aria-hidden="true"]');
-        const name = nameEl?.innerText?.trim() || '';
-        const url = primaryLink.href?.split('?')[0] || '';
-        if (!name || name.length < 2 || name.startsWith('View ')) continue;
+        let root = link;
+        for (let i = 0; i < 8 && root; i++) {
+            const text = (root.innerText || '').trim();
+            if (text.length > 40) break;
+            root = root.parentElement;
+        }
 
-        // Degree: "· 1st", "· 2nd", "· 3rd" in the li text
-        const degreeMatch = li.innerText.match(/[·•]\\s*(1st|2nd|3rd)/);
-        const degree = degreeMatch ? degreeMatch[1] : '';
+        const lines = (root?.innerText || link.innerText || '')
+            .split('\\n')
+            .map(s => s.trim())
+            .filter(Boolean);
+        const action = lines.includes('Message') || lines.includes('Connect') ||
+            lines.includes('Follow') || lines.includes('Pending');
+        const name = lines[0] || (link.innerText || '').trim();
+        if (!name || !action || name.startsWith('View ')) continue;
 
-        // Extract headline and location from text lines
-        const lines = li.innerText.split('\\n').map(l => l.trim()).filter(l => l.length > 0);
-        const noise = [
-            'View ', 'Connect', 'Follow', 'Message', 'Pending',
-            'degree connection', 'mutual connection', 'are mutual',
-            'likes this'
-        ];
+        seen.add(url);
+        const joined = lines.join(' | ');
+        const degree = (joined.match(/(1st|2nd|3rd\\+)/) || ['',''])[1];
         const cleaned = lines.filter(l =>
             l !== name &&
-            !noise.some(n => l.includes(n)) &&
-            !/^[·•]\\s*(1st|2nd|3rd)$/.test(l) &&
-            l.length > 3
+            !['Message', 'Connect', 'Follow', 'Pending'].includes(l) &&
+            !/^[\\u00b7\\u2022]?\\s*(1st|2nd|3rd\\+?)$/.test(l) &&
+            !l.includes('mutual connection')
         );
-        const subtitle = cleaned[0] || '';
-        const location = cleaned[1] || '';
 
-        results.push({ name, subtitle, url, result_type: 'person', degree, location });
+        results.push({
+            name: name.replace(/\\s*[\\u00b7\\u2022]\\s*(1st|2nd|3rd\\+).*$/, ''),
+            subtitle: cleaned[0] || '',
+            url: url,
+            result_type: 'person',
+            degree: degree,
+            location: cleaned[1] || '',
+        });
     }
-    return JSON.stringify(results);
+    return JSON.stringify(results.slice(0, 20));
 })()
 """
 
@@ -67,7 +81,7 @@ _EXTRACT_COMPANIES_JS = """
     document.querySelectorAll('a[href*="/company/"]').forEach(link => {
         const url = link.href.split('?')[0];
         if (seen.has(url)) return;
-        if (!url.match(/\/company\/[\\w%-]{2,}/)) return;
+        if (!url.match(/\\/company\\/[\\w%-]{2,}/)) return;
         seen.add(url);
 
         const nameEl = link.querySelector('span[aria-hidden="true"]');
@@ -96,7 +110,6 @@ _EXTRACT_COMPANIES_JS = """
 _EXTRACT_POSTS_JS = """
 (() => {
     const results = [];
-    // Post search: each result has "Open control menu for post by X" button
     const menuBtns = document.querySelectorAll(
         'button[aria-label^="Open control menu for post by"]'
     );
@@ -163,9 +176,7 @@ def search(
         title=title, location_urn=location_urn,
         company=company, network=network,
     )
-    page.navigate(url)
-    page.wait_for_load()
-    page.wait_dom_stable()
+    _navigate_and_settle(page, url)
     sleep_random(500, 1000)
 
     _wait_for_results(page)
@@ -181,7 +192,6 @@ def search(
 
 def _wait_for_results(page: BridgePage, timeout: float = 15.0) -> None:
     deadline = time.monotonic() + timeout
-    # Wait for any /in/ or /company/ links (people/companies) or post menu buttons
     while time.monotonic() < deadline:
         count = page.get_elements_count('a[href*="/in/"], a[href*="/company/"]')
         if count > 2:

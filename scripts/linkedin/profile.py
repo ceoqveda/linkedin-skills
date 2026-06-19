@@ -8,9 +8,19 @@ import logging
 from .bridge import BridgePage
 from .human import sleep_random
 from .types import CompanyProfile, Profile
-from .urls import make_company_url, make_profile_url
+from .urls import make_company_people_url, make_company_url, make_profile_url
 
 logger = logging.getLogger(__name__)
+
+
+def _navigate_and_settle(page: BridgePage, url: str) -> None:
+    try:
+        page.navigate(url)
+    except Exception as e:
+        if "Page load timeout" not in str(e):
+            raise
+        logger.warning("Continuing after LinkedIn page-load timeout: %s", url)
+    page.wait_dom_stable()
 
 _EXTRACT_PROFILE_JS = """
 (() => {
@@ -121,6 +131,52 @@ _EXTRACT_COMPANY_JS = """
 })()
 """
 
+_EXTRACT_COMPANY_PEOPLE_JS = """
+(() => {
+    const results = [];
+    const seen = new Set();
+    const anchors = Array.from(document.querySelectorAll('a'))
+        .filter(a => (a.href || '').includes('/in/'));
+
+    for (const link of anchors) {
+        const url = (link.href || '').split('?')[0];
+        if (seen.has(url)) continue;
+        const linkText = (link.innerText || link.textContent || '').trim();
+        if (!linkText) continue;
+
+        let root = link;
+        for (let i = 0; i < 8 && root; i++) {
+            const text = (root.innerText || '').trim();
+            if (text.length > 40 && text.includes(linkText)) break;
+            root = root.parentElement;
+        }
+
+        const lines = (root?.innerText || link.innerText || '')
+            .split('\\n')
+            .map(s => s.trim())
+            .filter(Boolean);
+        const name = linkText || lines[0] || '';
+        if (!name || name.startsWith('View ')) continue;
+
+        seen.add(url);
+        const cleaned = lines.filter(l =>
+            l !== name &&
+            !['Message', 'Connect', 'Follow', 'Pending'].includes(l) &&
+            !l.includes('degree connection') &&
+            !/^[\\u00b7\\u2022]?\\s*(1st|2nd|3rd\\+?)$/.test(l) &&
+            !l.includes('mutual connection')
+        );
+        results.push({
+            name: name.replace(/\\s*[\\u00b7\\u2022]\\s*(1st|2nd|3rd\\+).*$/, ''),
+            headline: cleaned[0] || '',
+            location: cleaned[1] || '',
+            profileUrl: url,
+        });
+    }
+    return JSON.stringify(results.slice(0, 50));
+})()
+"""
+
 
 def get_user_profile(page: BridgePage, username: str) -> dict:
     """Get a LinkedIn user's profile information.
@@ -133,9 +189,7 @@ def get_user_profile(page: BridgePage, username: str) -> dict:
         Dict with profile fields.
     """
     url = make_profile_url(username)
-    page.navigate(url)
-    page.wait_for_load()
-    page.wait_dom_stable()
+    _navigate_and_settle(page, url)
     sleep_random(500, 1000)
 
     result = page.evaluate(_EXTRACT_PROFILE_JS)
@@ -165,9 +219,7 @@ def get_company_profile(page: BridgePage, company_slug: str) -> dict:
         Dict with company fields.
     """
     url = make_company_url(company_slug)
-    page.navigate(url)
-    page.wait_for_load()
-    page.wait_dom_stable()
+    _navigate_and_settle(page, url)
     sleep_random(500, 1000)
 
     result = page.evaluate(_EXTRACT_COMPANY_JS)
@@ -182,3 +234,24 @@ def get_company_profile(page: BridgePage, company_slug: str) -> dict:
         company_url=url,
     )
     return company.to_dict()
+
+
+def get_company_people(
+    page: BridgePage,
+    company_slug: str,
+    keywords: str = "",
+    limit: int = 20,
+) -> dict:
+    """Get people shown on a LinkedIn company's people page."""
+    url = make_company_people_url(company_slug, keywords=keywords)
+    _navigate_and_settle(page, url)
+    sleep_random(500, 1000)
+
+    result = page.evaluate(_EXTRACT_COMPANY_PEOPLE_JS)
+    people = json.loads(result or "[]")[:limit]
+    return {
+        "companyPeopleUrl": url,
+        "keywords": keywords,
+        "people": people,
+        "count": len(people),
+    }
